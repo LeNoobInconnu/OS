@@ -1,0 +1,9 @@
+name = "lnios-api"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+migrations_dir = "migrations"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lnios-accounts"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"

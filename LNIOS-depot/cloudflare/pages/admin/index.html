@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LNI OS — Administration</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 15px/1.5 system-ui, sans-serif;
+      background: #0c1726;
+      color: #e6eef7;
+      --panel: #13243a;
+      --line: #2b4562;
+      --blue: #2585e5;
+      --muted: #9eb2c9;
+      --red: #d34b58;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; }
+    header { padding: 22px max(20px, calc((100vw - 1180px) / 2)); border-bottom: 1px solid var(--line); background: #101e30; }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    main { width: min(1180px, calc(100% - 32px)); margin: 26px auto; }
+    .panel { padding: 20px; margin: 16px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+    h2 { margin: 0 0 14px; font-size: 1.05rem; }
+    .row, .stats { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+    .stats article { flex: 1 1 160px; padding: 14px; background: #1a304a; border-radius: 9px; }
+    .stats strong { display: block; font-size: 1.5rem; }
+    label { display: grid; gap: 5px; color: var(--muted); }
+    input, button { font: inherit; }
+    input { min-width: 180px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; color: inherit; background: #0c1726; }
+    button { padding: 8px 11px; border: 0; border-radius: 7px; color: white; background: var(--blue); cursor: pointer; }
+    button.secondary { background: #38536f; }
+    button.danger { background: var(--red); }
+    button:disabled { opacity: .55; cursor: wait; }
+    .error { color: #ff9a9f; }
+    .muted { color: var(--muted); }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+    th { color: var(--muted); font-weight: 600; }
+    td.actions { white-space: nowrap; }
+    td input { min-width: 120px; width: 100%; }
+    [hidden] { display: none !important; }
+    @media (max-width: 700px) { .panel { padding: 14px; } th, td { padding: 7px 5px; } }
+  </style>
+</head>
+<body>
+  <header><h1>LNI OS <span class="muted">/ Administration</span></h1></header>
+  <main>
+    <section class="panel" id="login">
+      <h2>Connexion administrateur</h2>
+      <form class="row" id="login-form">
+        <label>URL du Worker
+          <input id="api-url" type="url" value="https://lnios-api.contact-lenoobinconnu.workers.dev" required autocomplete="url">
+        </label>
+        <label>Jeton administrateur
+          <input id="admin-token" type="password" required autocomplete="current-password">
+        </label>
+        <button type="submit">Se connecter</button>
+      </form>
+      <p class="muted">Le jeton est gardé en mémoire dans cet onglet seulement et n’est jamais enregistré dans le navigateur.</p>
+      <p id="login-message" role="status"></p>
+    </section>
+
+    <div id="dashboard" hidden>
+      <section class="panel">
+        <div class="row" style="justify-content:space-between">
+          <h2>Vue d’ensemble</h2>
+          <button class="secondary" id="sign-out">Déconnexion</button>
+        </div>
+        <div class="stats" id="stats"></div>
+        <div class="table-wrap"><table><thead><tr><th>Version installée</th><th>Activations</th></tr></thead><tbody id="versions"></tbody></table></div>
+      </section>
+      <section class="panel">
+        <div class="row" style="justify-content:space-between">
+          <h2>Licences</h2>
+          <button id="create-license">Créer une licence</button>
+        </div>
+        <p id="new-license" role="status"></p>
+        <div class="table-wrap"><table><thead><tr><th>Clé</th><th>Propriétaire</th><th>État</th><th>Machine</th><th>Version</th><th>Activée le</th><th>Actions</th></tr></thead><tbody id="licenses"></tbody></table></div>
+      </section>
+      <section class="panel">
+        <h2>Utilisateurs</h2>
+        <div class="table-wrap"><table><thead><tr><th>Compte</th><th>Nom affiché</th><th>Licence</th><th>Dernière connexion</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table></div>
+      </section>
+      <p id="dashboard-message" role="status"></p>
+    </div>
+  </main>
+  <script>
+    (() => {
+      const byId = id => document.getElementById(id);
+      let apiUrl = "";
+      let adminToken = "";
+      const setMessage = (target, value, error = false) => {
+        target.textContent = value || "";
+        target.className = error ? "error" : "";
+      };
+      async function post(path, body = {}) {
+        const response = await fetch(`${apiUrl}${path}`, {
+          method: "POST",
+          headers: {"Authorization": `Bearer ${adminToken}`, "Content-Type": "application/json"},
+          body: JSON.stringify(body),
+          cache: "no-store"
+        });
+        const result = await response.json();
+        if (!response.ok || result.success !== true) throw new Error(result.error || `Erreur HTTP ${response.status}`);
+        return result.data;
+      }
+      function cell(row, value) {
+        const td = document.createElement("td");
+        td.textContent = value == null || value === "" ? "—" : String(value);
+        row.append(td);
+        return td;
+      }
+      function button(label, action, kind = "secondary") {
+        const element = document.createElement("button");
+        element.type = "button";
+        element.className = kind;
+        element.textContent = label;
+        element.addEventListener("click", async () => {
+          element.disabled = true;
+          try {
+            await action();
+          } catch (error) {
+            setMessage(byId("dashboard-message"), error.message, true);
+          } finally {
+            element.disabled = false;
+          }
+        });
+        return element;
+      }
+      async function refresh() {
+        const [summary, licenseData, userData] = await Promise.all([
+          post("/api/admin/summary"),
+          post("/api/admin/licenses/list"),
+          post("/api/admin/users/list")
+        ]);
+        const stats = byId("stats");
+        stats.replaceChildren();
+        [["Licences", summary.licenses.total], ["Actives", summary.licenses.active],
+          ["Activations", summary.licenses.activations], ["Comptes", summary.users.total],
+          ["Connexions / 24 h", summary.loginsLast24Hours]].forEach(([label, count]) => {
+          const card = document.createElement("article");
+          const value = document.createElement("strong");
+          value.textContent = String(count || 0);
+          const caption = document.createElement("span");
+          caption.textContent = label;
+          card.append(value, caption);
+          stats.append(card);
+        });
+        const versions = byId("versions");
+        versions.replaceChildren();
+        (summary.versions || []).forEach(item => {
+          const row = document.createElement("tr");
+          cell(row, item.version);
+          cell(row, item.count);
+          versions.append(row);
+        });
+        const licenseRows = byId("licenses");
+        licenseRows.replaceChildren();
+        licenseData.items.forEach(item => {
+          const row = document.createElement("tr");
+          cell(row, item.licenseKey);
+          const ownerCell = document.createElement("td");
+          const owner = document.createElement("input");
+          owner.value = item.owner;
+          owner.maxLength = 120;
+          owner.setAttribute("aria-label", `Propriétaire de ${item.licenseKey}`);
+          ownerCell.append(owner);
+          row.append(ownerCell);
+          cell(row, item.status);
+          cell(row, item.machineId);
+          cell(row, item.version);
+          cell(row, item.activatedAt);
+          const actions = document.createElement("td");
+          actions.className = "actions";
+          actions.append(
+            button("Enregistrer", async () => {
+              await post("/api/admin/licenses/update", {id: item.id, owner: owner.value});
+              await refresh();
+            }),
+            button(item.status === "active" ? "Désactiver" : "Réactiver", async () => {
+              await post("/api/admin/licenses/status", {id: item.id, status: item.status === "active" ? "disabled" : "active"});
+              await refresh();
+            }),
+            button("Supprimer", async () => {
+              if (!window.confirm(`Supprimer la licence ${item.licenseKey} ?`)) return;
+              await post("/api/admin/licenses/delete", {id: item.id});
+              await refresh();
+            }, "danger")
+          );
+          row.append(actions);
+          licenseRows.append(row);
+        });
+        const userRows = byId("users");
+        userRows.replaceChildren();
+        userData.items.forEach(item => {
+          const row = document.createElement("tr");
+          cell(row, item.username);
+          cell(row, item.displayName);
+          cell(row, item.licenseKey);
+          cell(row, item.lastLogin ? new Date(Number(item.lastLogin)).toLocaleString() : "—");
+          const actions = document.createElement("td");
+          actions.className = "actions";
+          actions.append(
+            button("Réinitialiser", async () => {
+              const password = window.prompt("Nouveau mot de passe temporaire (12 caractères minimum) :");
+              if (password === null) return;
+              await post("/api/admin/users/reset", {id: item.id, password});
+              window.alert("Mot de passe modifié; toutes les sessions ont été révoquées.");
+              await refresh();
+            }),
+            button("Supprimer", async () => {
+              if (!window.confirm(`Supprimer le compte ${item.username} ?`)) return;
+              await post("/api/admin/users/delete", {id: item.id});
+              await refresh();
+            }, "danger")
+          );
+          row.append(actions);
+          userRows.append(row);
+        });
+      }
+      byId("login-form").addEventListener("submit", async event => {
+        event.preventDefault();
+        const url = byId("api-url").value.trim().replace(/\/+$/, "");
+        if (!/^https:\/\/[^/]+$/i.test(url)) {
+          setMessage(byId("login-message"), "Utilise une URL HTTPS du Worker.", true);
+          return;
+        }
+        apiUrl = url;
+        adminToken = byId("admin-token").value;
+        try {
+          await post("/api/admin/summary");
+          await refresh();
+          byId("login").hidden = true;
+          byId("dashboard").hidden = false;
+        } catch (error) {
+          adminToken = "";
+          byId("admin-token").value = "";
+          setMessage(byId("login-message"), error.message, true);
+        }
+      });
+      byId("create-license").addEventListener("click", async () => {
+        const owner = window.prompt("Propriétaire de la licence :");
+        if (owner === null) return;
+        try {
+          const result = await post("/api/admin/licenses/create", {owner});
+          setMessage(byId("new-license"), `Clé créée : ${result.licenseKey}`);
+          await refresh();
+        } catch (error) {
+          setMessage(byId("dashboard-message"), error.message, true);
+        }
+      });
+      byId("sign-out").addEventListener("click", () => {
+        adminToken = "";
+        byId("admin-token").value = "";
+        byId("dashboard").hidden = true;
+        byId("login").hidden = false;
+      });
+    })();
+  </script>
+</body>
+</html>
