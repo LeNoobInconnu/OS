@@ -388,6 +388,10 @@ end
 local function runInstallation()
   local created, createError = ensureDirectory(ROOT .. "/Temp")
   if not created then return nil, createError end
+  local removed, removeError = removePath(STAGING)
+  if not removed then return nil, "Préparation impossible : " .. tostring(removeError) end
+  removed, removeError = removePath(BACKUP)
+  if not removed then return nil, "Préparation impossible : " .. tostring(removeError) end
   created, createError = ensureDirectory(STAGING)
   if not created then return nil, createError end
   created, createError = ensureDirectory(BACKUP)
