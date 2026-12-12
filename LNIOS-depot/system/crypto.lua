@@ -4,14 +4,20 @@ local Crypto = {}
 local ITERATIONS = 120000
 local card
 
+local function isCallable(value)
+  if type(value) == "function" then return true end
+  local metatable = getmetatable(value)
+  return type(metatable) == "table" and type(metatable.__call) == "function"
+end
+
 local function getCard()
   if card then return card end
   if not component.isAvailable("data") then
     return nil, "Une Data Card OpenSecurity tier 3 est nécessaire."
   end
   card = component.data
-  if type(card.sha256) ~= "function" or type(card.encrypt) ~= "function"
-    or type(card.decrypt) ~= "function" or type(card.random) ~= "function" then
+  if not isCallable(card.sha256) or not isCallable(card.encrypt)
+    or not isCallable(card.decrypt) or not isCallable(card.random) then
     return nil, "La Data Card ne fournit pas les fonctions cryptographiques requises."
   end
   return card
@@ -83,7 +89,7 @@ function Crypto.deriveKeys(password, encodedSalt)
     encryption = encryptionKey,
     authentication = authenticationKey,
     data = data,
-    maxBytes = type(data.getLimit) == "function" and data.getLimit() or 0
+    maxBytes = isCallable(data.getLimit) and data.getLimit() or 0
   }
 end
 
